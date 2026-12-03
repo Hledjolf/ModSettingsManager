@@ -25,11 +25,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import modsettings.app.Platform;
 import modsettings.app.SettingsController;
 import modsettings.model.Changes.HookOutcome;
+import modsettings.model.Sidecar;
+import modsettings.model.Tier;
+import modsettings.store.JsonFileStore;
+import modsettings.store.SettingsStore;
 
 /** {@link Platform} on the Hytale server: plugins from the PluginManager, permissions, the reflective hook. */
 public final class HytalePlatform implements Platform {
@@ -38,6 +43,8 @@ public final class HytalePlatform implements Platform {
     static final long SLOW_HOOK_MS = 1000;
 
     private final HytaleLogger logger;
+    /** Each plugin's data folder, by id, from the last {@link #plugins()}. */
+    private final Map<String, Path> dataDirs = new ConcurrentHashMap<>();
 
     public HytalePlatform(HytaleLogger logger) {
         this.logger = logger;
@@ -49,21 +56,73 @@ public final class HytalePlatform implements Platform {
         for (PluginBase p : PluginManager.get().getPlugins()) {
             PluginManifest m = p.getManifest();
             if (m == null || p.getDataDirectory() == null) continue;
-            String stem = m.getGroup() + "_" + m.getName() + ".settings.json";
-            String bundled = null, source = null;
-            if (p instanceof JavaPlugin jp && jp.getFile() != null) {
-                Path file = jp.getFile();
-                try {
-                    bundled = readBundled(file, "Settings/" + stem);
-                    if (bundled != null) source = file.getFileName() + "!/Settings/" + stem;
-                } catch (IOException e) {
-                    warn("[ModSettingsManager] cannot read " + file + ": " + e.getMessage());
-                }
-            }
-            out.add(new PluginInfo(m.getGroup(), m.getName(), m.getVersion() == null ? null : m.getVersion().toString(),
-                m.getDescription(), p.getDataDirectory(), bundled, source));
+            String id = m.getGroup() + ":" + m.getName();
+            String fileStem = m.getGroup() + "_" + m.getName();
+            Path dataDir = p.getDataDirectory();
+            dataDirs.put(id, dataDir);
+            String bundledFile = null;
+            if (p instanceof JavaPlugin jp) bundledFile = jp.getFile() == null ? null : jp.getFile().toString();
+            out.add(info(id, fileStem, m.getName(), m.getVersion() == null ? null : m.getVersion().toString(), m.getDescription(),
+                dataDir, bundledFile == null ? null : Path.of(bundledFile)));
         }
         return out;
+    }
+
+    /**
+     * One plugin's identity and sidecar candidates, best first: {@code Settings/<stem>.settings.json} in its data
+     * folder, then {@code <stem>.settings.json} there, then {@code Settings/<stem>.settings.json} in its jar.
+     */
+    PluginInfo info(String id, String fileStem, String name, String version, String description, Path dataDir, Path jar) {
+        String stem = fileStem + ".settings.json";
+        List<SidecarText> sidecars = new ArrayList<>();
+        for (Path candidate : List.of(dataDir.resolve("Settings").resolve(stem), dataDir.resolve(stem))) {
+            if (Files.isRegularFile(candidate)) {
+                try {
+                    sidecars.add(new SidecarText(Files.readString(candidate, StandardCharsets.UTF_8), candidate.toString()));
+                    break;
+                } catch (IOException e) {
+                    warn("[ModSettingsManager] cannot read sidecar " + candidate + ": " + e.getMessage());
+                }
+            }
+        }
+        if (jar != null) {
+            try {
+                String bundled = readBundled(jar, "Settings/" + stem);
+                if (bundled != null) sidecars.add(new SidecarText(bundled, jar.getFileName() + "!/Settings/" + stem));
+            } catch (IOException e) {
+                warn("[ModSettingsManager] cannot read " + jar + ": " + e.getMessage());
+            }
+        }
+        return new PluginInfo(id, fileStem, name, humanize(name), version, description, sidecars, false);
+    }
+
+    /**
+     * The name to show people when the sidecar has no title: the manifest name split at CamelCase humps
+     * ("PlaytestNotes" becomes "Playtest Notes"; an all-capitals name is left alone).
+     */
+    public static String humanize(String name) {
+        if (name == null) return "";
+        String s = name.replaceAll("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ");
+        return s.isBlank() ? name : s;
+    }
+
+    /** The plugin's JSON file: the sidecar's {@code config} (default {@code config.json}) inside its data folder. */
+    @Override
+    public SettingsStore storeFor(PluginInfo plugin, Sidecar sidecar) {
+        Path dataDir = dataDirs.get(plugin.id());
+        if (dataDir == null) return null;
+        return jsonStore(plugin, sidecar, dataDir, this);
+    }
+
+    /** Shared with the tests' fake platform: the JSON store for a plugin's data folder. */
+    public static SettingsStore jsonStore(PluginInfo plugin, Sidecar sidecar, Path dataDir, Platform log) {
+        Path config = dataDir.resolve(sidecar.config()).normalize();
+        if (!config.startsWith(dataDir.normalize())) {
+            String source = plugin.sidecars().isEmpty() ? null : plugin.sidecars().get(0).source();
+            log.warn("[ModSettingsManager] sidecar " + source + ": config path " + sidecar.config() + " leaves the plugin's data folder; ignored");
+            config = dataDir.resolve(Sidecar.DEFAULT_CONFIG);
+        }
+        return new JsonFileStore(config, "Start the server once so the mod writes it.");
     }
 
     /** A text resource from a plugin jar (or an exploded plugin directory), or null. */
@@ -82,19 +141,27 @@ public final class HytalePlatform implements Platform {
         }
     }
 
+    /**
+     * Operator: the singleplayer owner, or {@code modsettings.edit} (operators hold every node). Moderator:
+     * {@code modsettings.moderator}, which a server owner grants to their moderators' group; Hytale has no
+     * built-in moderator rank (OP-ONLY.md, section 1).
+     */
     @Override
-    public boolean canEdit(UUID player) {
+    public Tier tierOf(UUID player) {
         // In singleplayer the world's owner is not an operator, but vanilla's own admin commands let the owner
         // through; do the same, or the host could never apply a change in their own world.
-        if (Constants.SINGLEPLAYER && SingleplayerModule.isOwner(player)) return true;
+        if (Constants.SINGLEPLAYER && SingleplayerModule.isOwner(player)) return Tier.OPERATOR;
         PermissionsModule perms = PermissionsModule.get();
-        return perms != null && perms.hasPermission(player, SettingsController.PERMISSION);
+        if (perms == null) return Tier.EVERYONE;
+        if (perms.hasPermission(player, SettingsController.PERMISSION)) return Tier.OPERATOR;
+        if (perms.hasPermission(player, SettingsController.MODERATOR_PERMISSION)) return Tier.MODERATOR;
+        return Tier.EVERYONE;
     }
 
     static PluginBase plugin(String pluginId) {
         for (PluginBase p : PluginManager.get().getPlugins()) {
             PluginManifest m = p.getManifest();
-            if (m != null && (m.getGroup() + ":" + m.getName()).equalsIgnoreCase(pluginId)) return p;
+            if (m != null && (m.getGroup() + ":" + m.getName()).equals(pluginId)) return p;
         }
         return null;
     }
@@ -147,12 +214,12 @@ public final class HytalePlatform implements Platform {
     }
 
     @Override
-    public void tellEditors(String message) {
+    public void tell(Tier atLeast, String message) {
         Universe u = Universe.get();
         if (u == null) return;
         Message m = Message.raw(message);
         for (PlayerRef pr : u.getPlayers()) {
-            if (canEdit(pr.getUuid())) pr.sendMessage(m);
+            if (tierOf(pr.getUuid()).atLeast(atLeast)) pr.sendMessage(m);
         }
     }
 

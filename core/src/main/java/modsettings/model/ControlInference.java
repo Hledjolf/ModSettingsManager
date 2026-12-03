@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 import modsettings.json.Json;
 import modsettings.model.Control.Kind;
+import modsettings.store.KeyHint;
 
 /**
  * Chooses a control for every key of a config, using the sidecar where it has an entry:
@@ -25,6 +26,9 @@ import modsettings.model.Control.Kind;
  * A nested object is one read-only row unless the sidecar names a dotted key inside it; then each of its
  * values gets its own row. Hidden keys (and everything under a hidden object) are left out. Keys only in
  * the sidecar are shown when they have a default.
+ *
+ * <p>A store may add a {@link KeyHint} per key (Necesse: the field's type, an enum's constants, the default).
+ * Each part of a control comes from the first source that has it: the sidecar, then the hint, then the value.
  */
 public final class ControlInference {
     private ControlInference() {}
@@ -35,7 +39,11 @@ public final class ControlInference {
     public static final String OTHER_TITLE = "Other";
 
     public static List<Group> layout(Map<String, Object> config, Sidecar sidecar) {
-        List<Control> controls = controls(config, sidecar);
+        return layout(config, sidecar, Map.of());
+    }
+
+    public static List<Group> layout(Map<String, Object> config, Sidecar sidecar, Map<String, KeyHint> hints) {
+        List<Control> controls = controls(config, sidecar, hints);
         List<Group> groups = new ArrayList<>();
         Set<String> known = new LinkedHashSet<>();
         for (Sidecar.Section s : sidecar.sections()) {
@@ -50,6 +58,10 @@ public final class ControlInference {
 
     /** All visible controls: sidecar-declared keys in sidecar order, then the rest in file order. */
     public static List<Control> controls(Map<String, Object> config, Sidecar sidecar) {
+        return controls(config, sidecar, Map.of());
+    }
+
+    public static List<Control> controls(Map<String, Object> config, Sidecar sidecar, Map<String, KeyHint> hints) {
         Map<String, Boolean> candidates = new LinkedHashMap<>(); // key -> in file
         for (var e : config.entrySet()) {
             String top = e.getKey();
@@ -62,17 +74,19 @@ public final class ControlInference {
             }
         }
         for (var e : sidecar.keys().entrySet()) {
-            if (!KeyPath.has(config, e.getKey()) && e.getValue().defaultValue() != null) candidates.putIfAbsent(e.getKey(), false);
+            // A list key that isn't in the file yet counts as an empty list (CORE.md, 9.6).
+            boolean shownMissing = e.getValue().defaultValue() != null || e.getValue().type() == ValueType.LIST;
+            if (!KeyPath.has(config, e.getKey()) && shownMissing) candidates.putIfAbsent(e.getKey(), false);
         }
 
         List<Control> declared = new ArrayList<>();
         for (String key : sidecar.keys().keySet()) {
-            if (candidates.containsKey(key) && !hidden(sidecar, key)) declared.add(control(config, sidecar, key, candidates.get(key)));
+            if (candidates.containsKey(key) && !hidden(sidecar, key)) declared.add(control(config, sidecar, key, candidates.get(key), hintOf(hints, key)));
         }
         List<Control> out = new ArrayList<>(declared);
         for (var c : candidates.entrySet()) {
             if (sidecar.keys().containsKey(c.getKey()) || hidden(sidecar, c.getKey())) continue;
-            out.add(control(config, sidecar, c.getKey(), c.getValue()));
+            out.add(control(config, sidecar, c.getKey(), c.getValue(), hintOf(hints, c.getKey())));
         }
         return out;
     }
@@ -84,7 +98,11 @@ public final class ControlInference {
         return false;
     }
 
-    /** Hidden by its own entry or by a hidden parent object. */
+    /** Hidden ({@code hidden: true}, from everyone) by its own entry or by a hidden parent object. */
+    public static boolean isHidden(Sidecar sidecar, String key) {
+        return hidden(sidecar, key);
+    }
+
     static boolean hidden(Sidecar sidecar, String key) {
         if (sidecar.key(key).hidden()) return true;
         int dot = key.lastIndexOf('.');
@@ -95,16 +113,32 @@ public final class ControlInference {
         return false;
     }
 
+    private static KeyHint hintOf(Map<String, KeyHint> hints, String key) {
+        KeyHint h = hints == null ? null : hints.get(key);
+        return h == null ? KeyHint.NONE : h;
+    }
+
     public static Control control(Map<String, Object> config, Sidecar sidecar, String key, boolean inFile) {
+        return control(config, sidecar, key, inFile, KeyHint.NONE);
+    }
+
+    public static Control control(Map<String, Object> config, Sidecar sidecar, String key, boolean inFile, KeyHint hint) {
         Sidecar.KeySpec spec = sidecar.key(key);
         Optional<Object> found = KeyPath.get(config, key);
-        Object value = inFile ? found.orElse(null) : spec.defaultValue();
+        Object defaultValue = spec.defaultValue() != null ? spec.defaultValue() : hint.defaultValue();
+        List<String> specOptions = spec.options() != null ? spec.options() : hint.options();
+        Double min = spec.min() != null ? spec.min() : hint.min();
+        Double max = spec.max() != null ? spec.max() : hint.max();
+        ValueType declared = spec.type() != null ? spec.type() : hint.type();
+        Object value = inFile ? found.orElse(null) : defaultValue != null ? defaultValue : declared == ValueType.LIST ? List.of() : null;
         String label = spec.label() != null && !spec.label().isBlank() ? spec.label() : humanize(key);
         String note = inFile ? null : "not in the file yet";
         Kind kind;
         List<String> options = null;
-        ValueType type = spec.type();
-        if (type == null) {
+        ValueType type = declared;
+        if (hint.readOnly()) {
+            kind = Kind.READONLY;
+        } else if (type == null) {
             kind = inferred(value);
         } else {
             kind = switch (type) {
@@ -113,6 +147,7 @@ public final class ControlInference {
                 case FLOAT -> Kind.FLOAT;
                 case ENUM -> Kind.ENUM;
                 case STRING -> Kind.STRING;
+                case LIST -> Kind.LIST;
             };
             // A value of the wrong type still gets the declared control, so it can be fixed.
             boolean fits = switch (type) {
@@ -120,24 +155,37 @@ public final class ControlInference {
                 case INT -> value instanceof Long || value instanceof Integer || value instanceof Double d && d == Math.rint(d) && !d.isInfinite();
                 case FLOAT -> value instanceof Number;
                 case ENUM, STRING -> value instanceof String;
+                case LIST -> isStringList(value);
             };
             if (!fits) note = "the file holds " + Json.write(value) + ", not " + type.described() + "; fix this value";
         }
         if (kind == Kind.ENUM) {
-            options = new ArrayList<>(spec.options() == null ? List.of() : spec.options());
+            options = new ArrayList<>(specOptions == null ? List.of() : specOptions);
             if (value instanceof String s && !options.contains(s)) {
                 options.add(0, s);
                 note = "current value is not one of the options";
             }
         }
+        if (kind == Kind.LIST) note = note == null ? LIST_HINT : LIST_HINT + "; " + note;
         if (kind == Kind.READONLY && note == null) note = value instanceof List ? "list, edit the file" : value instanceof Map ? "object, edit the file" : null;
         boolean numeric = kind == Kind.INT || kind == Kind.FLOAT;
         return new Control(key, label, spec.description(), spec.section(), kind,
-            numeric ? spec.min() : null, numeric ? spec.max() : null, numeric ? spec.step() : null,
-            options == null ? null : List.copyOf(options), kind == Kind.READONLY ? null : spec.defaultValue(), spec.restart(), value, inFile, note);
+            numeric ? min : null, numeric ? max : null, numeric ? spec.step() : null,
+            options == null ? null : List.copyOf(options), spec.optionLabels() == null ? Map.of() : spec.optionLabels(),
+            kind == Kind.READONLY ? null : defaultValue, spec.restart(), value, inFile, note);
+    }
+
+    /** The window's hint on a list row. */
+    public static final String LIST_HINT = "Change with /modsettings add or remove.";
+
+    /** A list whose items are all strings. */
+    public static boolean isStringList(Object value) {
+        return value instanceof List<?> l && l.stream().allMatch(x -> x instanceof String);
     }
 
     static Kind inferred(Object value) {
+        // A non-empty list of strings is a list setting (CORE.md, 9.6); an empty one needs the sidecar's "type": "list".
+        if (value instanceof List<?> l && !l.isEmpty() && isStringList(l)) return Kind.LIST;
         if (value instanceof Boolean) return Kind.BOOL;
         if (value instanceof Long || value instanceof Integer) return Kind.INT;
         if (value instanceof Number) return Kind.FLOAT;

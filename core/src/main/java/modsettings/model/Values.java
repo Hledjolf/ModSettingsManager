@@ -1,5 +1,6 @@
 package modsettings.model;
 
+import java.util.List;
 import java.util.Objects;
 import modsettings.json.Json;
 import modsettings.model.Control.Kind;
@@ -31,6 +32,11 @@ public final class Values {
     public static final int MAX_STRING = 4000;
 
     public static Parsed parse(Control c, Object raw) {
+        // A list arrives whole, from /modsettings add or remove (CORE.md, 9.6).
+        if (c.kind() == Kind.LIST) {
+            if (raw instanceof List<?> l && l.stream().allMatch(x -> x instanceof String)) return Parsed.of(List.copyOf((List<?>) raw));
+            return Parsed.bad(c.label() + " is a list: change it with /modsettings add or remove");
+        }
         if (!c.editable()) return Parsed.bad(c.label() + " is read-only here; edit the file");
         if (raw == null) return Parsed.bad(c.label() + ": no value");
         return switch (c.kind()) {
@@ -63,16 +69,24 @@ public final class Values {
             }
             case ENUM -> {
                 String s = raw instanceof String str ? str : raw.toString();
-                if (c.options() == null || !c.options().contains(s)) yield Parsed.bad(c.label() + ": \"" + s + "\" is not one of " + c.options());
-                yield Parsed.of(s);
+                // The value, or an option's label ignoring case (CORE.md, 9.5).
+                String v = c.optionFor(s);
+                if (v == null) yield Parsed.bad(c.label() + ": \"" + s + "\" is not one of " + optionList(c));
+                yield Parsed.of(v);
             }
             case STRING -> {
                 String s = raw instanceof String str ? str : raw instanceof Double d && d == Math.rint(d) ? Long.toString((long) d.doubleValue()) : raw.toString();
                 if (s.length() > MAX_STRING) yield Parsed.bad(c.label() + ": longer than " + MAX_STRING + " characters");
                 yield Parsed.of(s);
             }
-            case READONLY -> Parsed.bad(c.label() + " is read-only");
+            case READONLY, LIST -> Parsed.bad(c.label() + " is read-only");
         };
+    }
+
+    /** [game (Game calendar), wall (Wall calendar)], or the plain values when none has a label. */
+    public static String optionList(Control c) {
+        if (c.options() == null) return "[]";
+        return c.options().stream().map(c::optionText).toList().toString();
     }
 
     private static String range(Control c, double d) {

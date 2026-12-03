@@ -33,7 +33,8 @@ public final class Changes {
     public static List<Change> diff(List<Control> controls, Map<String, Object> draft) {
         List<Change> out = new ArrayList<>();
         for (Control c : controls) {
-            if (!c.editable() || !draft.containsKey(c.key())) continue;
+            // A list has no control, but its new value comes whole from add or remove.
+            if (!c.editable() && c.kind() != Control.Kind.LIST || !draft.containsKey(c.key())) continue;
             Object v = draft.get(c.key());
             if (!Values.same(c, c.value(), v)) out.add(new Change(c.key(), c.inFile() ? c.value() : null, v));
         }

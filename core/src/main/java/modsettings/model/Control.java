@@ -10,7 +10,8 @@ import java.util.List;
  * @param description tooltip text, may be null
  * @param sectionId   the sidecar section, or null for the unsectioned group
  * @param kind        the control
- * @param options     dropdown entries for {@link Kind#ENUM}
+ * @param options     dropdown entries for {@link Kind#ENUM}: the values
+ * @param optionLabels value to the name the dropdown shows, for the options that have one ({@code CORE.md}, 9.5)
  * @param defaultValue the sidecar default, or null
  * @param restart     the sidecar's {@code restart} flag, null when not given
  * @param value       the current value in the file (the default if {@code inFile} is false)
@@ -18,11 +19,41 @@ import java.util.List;
  * @param note        a short explanation shown on the row (for example why it is read-only), or null
  */
 public record Control(String key, String label, String description, String sectionId, Kind kind, Double min, Double max, Double step,
-                      List<String> options, Object defaultValue, Boolean restart, Object value, boolean inFile, String note) {
-    public enum Kind { BOOL, INT, FLOAT, ENUM, STRING, READONLY }
+                      List<String> options, java.util.Map<String, String> optionLabels, Object defaultValue, Boolean restart, Object value,
+                      boolean inFile, String note) {
+    /** {@link #LIST}: a list of strings, shown read-only and changed with {@code /modsettings add} and {@code remove}. */
+    public enum Kind { BOOL, INT, FLOAT, ENUM, STRING, READONLY, LIST }
 
+    /** Has a control in the window. A {@link Kind#LIST} has none: it's changed by command. */
     public boolean editable() {
-        return kind != Kind.READONLY;
+        return kind != Kind.READONLY && kind != Kind.LIST;
+    }
+
+    /** The option's display name, or the value itself when it has none. */
+    public String optionLabel(String value) {
+        String l = optionLabels == null ? null : optionLabels.get(value);
+        return l == null ? value : l;
+    }
+
+    /** {@code wall (Wall calendar)}, or the value alone when it has no label. */
+    public String optionText(String value) {
+        String l = optionLabels == null ? null : optionLabels.get(value);
+        return l == null ? value : value + " (" + l + ")";
+    }
+
+    /** The value matching {@code typed}: an option's value exactly, else one option's label ignoring case. Null if none. */
+    public String optionFor(String typed) {
+        if (options == null || typed == null) return null;
+        if (options.contains(typed)) return typed;
+        String hit = null;
+        for (String v : options) {
+            String l = optionLabels == null ? null : optionLabels.get(v);
+            if (l != null && l.equalsIgnoreCase(typed.trim())) {
+                if (hit != null && !hit.equals(v)) return null;
+                hit = v;
+            }
+        }
+        return hit;
     }
 
     public boolean hasDefault() {

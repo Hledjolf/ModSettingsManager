@@ -2,11 +2,11 @@
 
 An in-game settings window for Hytale servers. It shows every installed mod's `config.json` as checkboxes, number fields, text fields and dropdowns, and saves your changes safely. **It works with mods as they are**: a mod needs no code and no dependency to show up. Mods that want nicer labels, sections and ranges can ship a small optional sidecar file (see [docs/SIDECAR.md](docs/SIDECAR.md)).
 
-Hytale server 0.7.3. MIT licensed.
+Hytale server 0.7.7. MIT licensed.
 
 ## Install
 
-1. Put `ModSettingsManager-1.0.2.jar` in the server's `mods` folder. For singleplayer, use `%APPDATA%\Hytale\UserData\Mods\`.
+1. Put `ModSettingsManager-1.1.0.jar` in the server's `mods` folder. For singleplayer, use `%APPDATA%\Hytale\UserData\Mods\`.
 2. Start the server once, so each mod writes its `config.json`.
 
 Nothing else is needed. Mod Settings Manager finds every loaded plugin's config at boot.
@@ -19,8 +19,12 @@ Nothing else is needed. Mod Settings Manager finds every loaded plugin's config 
 | `/modsettings <mod>` | Opens it on one mod (its name or `Group:Name`; a unique prefix is enough). |
 | `/modsettings list` | Lists the mods with settings, and which have a sidecar, live apply or a pending restart. |
 | `/modsettings show <mod>` | Prints a mod's settings with their current values. |
-| `/modsettings set <mod> <key> <value>` | Changes one setting, the same way Apply does. Works from the server console. |
-| `/modsettings reload` | Looks for mods, configs and sidecars again (for example after adding a sidecar). |
+| `/modsettings show <mod> <key>` | Prints one setting; for a list, its items, one per line. |
+| `/modsettings set <mod> <key> <value>` | Changes one setting, the same way Apply does. For a dropdown, the value or its label. Works from the server console. |
+| `/modsettings add <mod> <key> <item>` | Adds an item to a list setting. |
+| `/modsettings remove <mod> <key> <item>` | Removes an item from a list setting. |
+| `/modsettings reload` | Looks for mods, configs and sidecars again (for example after adding a sidecar), and re-reads Mod Settings Manager's own config. Operators only. |
+| `/modsettings access [<entry> moderator\|operator\|clear]` | Lists or changes the server's `Access` entries (see "Who sees and changes settings"). Operators only. |
 
 `/settings` is left alone, since another mod uses it.
 
@@ -43,8 +47,9 @@ Nothing else is needed. Mod Settings Manager finds every loaded plugin's config 
 | Whole number | Number field (no decimals) with `-` and `+` buttons |
 | Number with a fraction | Number field with `-` and `+` buttons |
 | Text | Text field |
-| Text with options from the sidecar | Dropdown |
-| List, nested object, `null` | Read-only display: edit the file to change it |
+| Text with options from the sidecar | Dropdown (showing the option's label, when the sidecar gives one) |
+| List of text | Its items, read-only: change them with `/modsettings add` and `remove` |
+| Other lists, nested objects, `null` | Read-only display: edit the file to change it |
 
 When a sidecar gives a range (`min`, `max`), it appears next to the field and Apply enforces it.
 
@@ -60,14 +65,26 @@ When a sidecar gives a range (`min`, `max`), it appears next to the field and Ap
 
 Nested objects show up as one read-only row, unless the mod's sidecar names a key inside them (such as `Seeder.CellSize`). Then each value inside that object gets its own control.
 
-## Who can change settings
+## Who sees and changes settings
 
-Anyone can open the window and look. Applying a change needs one of:
+There are three tiers: **everyone < moderator < operator.** A player is at the highest one they qualify for:
 
-- operator status (`/op add <player>`), or being the owner of a singleplayer world;
-- the permission `modsettings.edit` (for example `/perm user add <uuid> modsettings.edit`).
+| Tier | Who |
+| --- | --- |
+| Operator | Operators (`/op add <player>`; they hold every permission), players with the permission `modsettings.edit` (`/perm user add <uuid> modsettings.edit`), the owner of a singleplayer world, and the server console |
+| Moderator | Players with the permission `modsettings.moderator`. Hytale has no built-in moderator rank: grant it to whichever group your moderators are in |
+| Everyone | Anyone else |
 
-Players without either see the window with Apply disabled. The server checks again on every Apply, and a refused attempt is logged.
+By default, as in 1.0, everyone can open the window and look, and only operators can change settings. A mod's sidecar can say otherwise, per mod, section or setting, with `access` (who sees it) and `edit` (who changes it):
+
+- **A setting below your tier doesn't exist for you.** No row, no search match, nothing in `list` or `show`, and `set` answers as for a setting that doesn't exist. A mod with nothing left for you isn't listed.
+- **A setting you can see but not change** shows its value read-only.
+- **Tags** tell those who can see a restricted setting what others can't: "Operators only", "Moderators only", "Moderators change this".
+- **A mod whose sidecar is rejected** is shown to operators only until it's fixed, so a typo can't publish settings its author meant to hide.
+
+The server checks again on every Apply and every command, and a refused attempt is logged. Announcements (`AnnounceChanges`) go to the players who could have made the change.
+
+**The server owner's controls** are two settings in Mod Settings Manager's own config (see "Configuration"): `WindowFor`, who may use Mod Settings Manager at all, and `Access`, which raises who sees and changes a mod's settings, or one setting, above what its author set. `Access` only raises: it never lowers what a mod's author set.
 
 ## How changes are saved
 
@@ -76,7 +93,7 @@ Players without either see the window with Apply disabled. The server checks aga
 3. The old file is kept as `config.json.msm-bak` (not `.bak`, which the server's own config codec uses).
 4. The new file is written to a temporary file next to it, which is then renamed over the original, so a crash can't leave a half-written config.
 5. Key order, keys Mod Settings Manager doesn't know, the file's indentation and every value are kept. The layout of lists and objects may be normalized: short lists of plain values are written on one line, longer ones one item per line, and a hand-written one-line object is expanded.
-6. Each change is added to `mods/ModSettingsManager_ModSettingsManager/changes.log`, one line per key: time, player, mod, file, key, old value, new value.
+6. Each change is added to `mods/ModSettingsManager_ModSettingsManager/changes.log`, one line per key: time, player, mod, file, key, old value, new value (and, for a list, which item was added or removed).
 
 Then, if the mod has the live-apply hook, Mod Settings Manager tells it what changed (on the server's main world thread). The mod says whether the change took effect live. If not, or if the mod has no hook, the change waits for a restart, and the window says so.
 
@@ -104,8 +121,10 @@ Some mods save their in-memory settings when the server stops. That overwrites a
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `AnnounceChanges` | `false` | When someone applies a change, every online player who may edit settings gets a chat line saying who changed what. Applies live. |
+| `AnnounceChanges` | `false` | When someone applies a change, every online player who could have made that change gets a chat line saying who changed what. Applies live. |
 | `HiddenPlugins` | `[]` | Plugin ids (`Group:Name`) to leave out of the window. Edit the file, then run `/modsettings reload`. |
+| `WindowFor` | `"everyone"` | Who may open the window and use `/modsettings` at all: `everyone`, `moderator` or `operator`. Below it, the window doesn't open and every subcommand answers "Mod settings aren't available to you on this server." Applies live. |
+| `Access` | `{}` | Raises who sees and changes settings. Each entry is a mod id (the whole mod) or `<mod id>/<key>` (one setting, and everything inside it), with `"moderator"` or `"operator"`, for example `{ "Example:Dominion": "operator", "Hledjolf:CalendarSeasons/Calendar.StartYear": "moderator" }`. It only raises, never lowers. Change it with `/modsettings access <entry> moderator\|operator\|clear` (or edit the file and run `/modsettings reload`); in the window it's read-only, and only operators see it. |
 
 ## Files
 
@@ -130,20 +149,33 @@ Your mod already works with Mod Settings Manager if it keeps a `config.json` in 
 
 ## Project layout
 
-`core/` is game-agnostic plain Java: sidecar parsing, control inference, the JSON reader and writer, change diffing, the settings controller and the window layout. `adapters/hytale/` is the Hytale mod (plugin class, commands, window pages, `.ui` documents and manifest); it builds into a single jar with `core/` merged in. Versions for other games can be added as further folders under `adapters/`.
+`core/` is game-agnostic plain Java: sidecar parsing, control inference, the JSON reader and writer, change diffing, settings stores, the settings controller and the window model. `adapters/hytale/` is the Hytale mod (plugin class, commands, the window's `.ui` pages and manifest). It builds into a single jar with `core/` merged in.
 
 ## Building from source
 
 Source: https://github.com/Hledjolf/ModSettingsManager. Report problems at https://github.com/Hledjolf/ModSettingsManager/issues.
 
-Java 25 JDK. The build compiles against your local `HytaleServer.jar`, which is never bundled. Set its path as `hytaleServerJar=<path>` in `~/.gradle/gradle.properties`; the default is the launcher install under `%APPDATA%`.
+Java 25 JDK. The builds compile against your local game files, which are never bundled:
+- **Hytale:** `HytaleServer.jar`. Set its path as `hytaleServerJar=<path>` in `~/.gradle/gradle.properties`; the default is the launcher install under `%APPDATA%`.
 
 ```
-./gradlew check                 # the adapter-boundary check and the jar-contents check
-./gradlew release               # build/release/ModSettingsManager-1.0.2.jar and .zip (runs check first)
+./gradlew check                         # the adapter checks and each jar's contents check
+./gradlew :adapters:hytale:jar          # build/mods/ModSettingsManager-<version>.jar (Hytale)
+./gradlew release                       # the Hytale release jar and zip in build/release/ (runs check first)
 ```
 
-Every Hytale API call is in `adapters/hytale/`: the package `modsettings.adapter` and the plugin class `modsettings.ModSettingsPlugin`. `checkAdapterBoundary` fails the build if anything under `core/` names the Hytale API, so a Hytale update breaks only the adapter. Everything else (sidecar parsing, control inference, the JSON writer, change diffing, the window's layout) is plain Java.
+`checkAdapterBoundary` fails the build if anything under `core/` names a game API, and `checkAdapterIsolation` if one game's adapter depends on another's, so a game update breaks only that game's adapter.
+
+## Game APIs used
+
+What a game update could break. **Unstable** marks APIs the game doesn't offer as modding API, or that are reached by reflection.
+
+**Hytale** (`adapters/hytale/`):
+- Plugins and permissions: `PluginManager`, `PluginBase`/`JavaPlugin`, `PluginManifest`, `PermissionsModule`, `SingleplayerModule`.
+- Commands: `AbstractAsyncCommand`, `CommandContext`, `ParserContext.getRawInput()`.
+- The window: `InteractiveCustomUIPage`, `UICommandBuilder`, `UIEventBuilder`, the page manager.
+- Threads: `Universe`, `World.execute`, `HytaleServer.SCHEDULED_EXECUTOR`.
+- **Unstable:** a mod's `onSettingsChanged` hook, found and called by reflection.
 
 ## License
 

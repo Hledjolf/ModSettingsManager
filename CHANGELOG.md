@@ -1,6 +1,17 @@
 # Changelog
 
-## 1.0.2 (2026-10-22), Hytale 0.7.3
+## 1.1.0 (2026-12-03), Hytale 0.7.7
+
+- New: **who sees and changes settings.** Three tiers, everyone, moderator and operator, with a new permission `modsettings.moderator` for moderators. A sidecar may mark the whole mod, a section or a setting with `access` (who sees it) and `edit` (who changes it). A setting below someone's tier doesn't exist for them: no row, no search match, nothing in `list` or `show`. A setting they can see but not change is shown read-only, and restricted rows are tagged. The default is unchanged: everyone sees, operators change.
+- New: the server owner's `WindowFor` (who may use Mod Settings Manager at all) and `Access` (raises who sees and changes a mod's settings, or one setting; it never lowers what the author set), with `/modsettings access`.
+- New: a rejected sidecar makes its mod operator-only until it's fixed, so a typo can't publish settings its author meant to hide.
+- New: **display names for dropdown options:** `options` entries may be `{ "value", "label" }`. The dropdown shows the label; the file and the mod get the value. `set` accepts either.
+- New: **lists of text changed by command:** `/modsettings add`, `remove` and `show <mod> <key>`, for keys whose value is a list of strings or that the sidecar types `"type": "list"`. The window shows the items read-only.
+- Changed: `/modsettings reload` also re-reads Mod Settings Manager's own config.
+- Changed: announcements go to the players who could have made the change (operators, unless a mod lets moderators or everyone change a setting).
+- For mod authors: `access`, `edit`, labelled options and `"type": "list"` need Mod Settings Manager 1.1.0 or later, since 1.0.x rejects a sidecar with fields it doesn't know. Ship them with a manifest dependency on `ModSettingsManager:ModSettingsManager` `>=1.1.0`.
+
+## 1.0.2 (2026-11-16), Hytale 0.7.7
 
 - Fix: `/modsettings set` read its value from the line Hytale had already tokenized, with escapes removed and the tokens joined again. Quotes typed to keep spaces were saved as part of the value (`"two  words"` became `"two words"`, quotes included), an escaped `\"` could not be told from a quote, and commas and square brackets came back with spaces around them (`a, b` as `a , b`). The value is now read from the line as typed, with Hytale's escapes applied once: everything after the key is the value, spaces, commas and brackets included; quotes around the whole value are removed; `\\`, `\"`, `\'`, `\,`, `\[` and `\]` give the character.
 - Fix: the JSON reader took a `\u` escape with a sign (`\u+041`, `\u-001`) as a character instead of rejecting it; it now needs exactly four hex digits.

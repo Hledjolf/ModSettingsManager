@@ -13,7 +13,8 @@ import modsettings.json.Json;
 /**
  * {@code changes.log}: one tab-separated line per changed key, appended and never rewritten:
  * {@code <UTC time> player=<name> (<uuid>) plugin=<Group:Name> file=<path> key=<key> old=<json> new=<json>}.
- * Values are JSON, so a string reads {@code "text"} and a missing key reads {@code null}.
+ * Values are JSON, so a string reads {@code "text"} and a missing key reads {@code null}. A list changed by
+ * {@code add} or {@code remove} ends with {@code did=added "<item>"} or {@code did=removed "<item>"}.
  */
 public final class ChangeLog {
     private final Path file;
@@ -32,8 +33,19 @@ public final class ChangeLog {
     }
 
     public synchronized void append(Instant time, String player, String plugin, String configFile, List<Changes.Change> changes) throws IOException {
+        append(time, player, plugin, configFile, changes, java.util.Map.of());
+    }
+
+    /** As {@link #append(Instant, String, String, String, List)}, with a note per key ({@code did=...}). */
+    public synchronized void append(Instant time, String player, String plugin, String configFile, List<Changes.Change> changes,
+                                    java.util.Map<String, String> notes) throws IOException {
         StringBuilder b = new StringBuilder();
-        for (Changes.Change ch : changes) b.append(line(time, player, plugin, configFile, ch)).append('\n');
+        for (Changes.Change ch : changes) {
+            b.append(line(time, player, plugin, configFile, ch));
+            String note = notes.get(ch.key());
+            if (note != null) b.append("\tdid=").append(oneLine(note));
+            b.append('\n');
+        }
         Path dir = file.toAbsolutePath().getParent();
         if (dir != null) Files.createDirectories(dir);
         Files.writeString(file, b.toString(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);

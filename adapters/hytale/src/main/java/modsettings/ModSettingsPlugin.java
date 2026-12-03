@@ -6,6 +6,7 @@ import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 import java.time.Clock;
 import java.util.Map;
+import modsettings.adapter.HytaleCommandLine;
 import modsettings.adapter.HytalePlatform;
 import modsettings.adapter.SettingsCommand;
 import modsettings.app.OwnConfig;
@@ -43,13 +44,16 @@ public final class ModSettingsPlugin extends JavaPlugin {
         own = new OwnConfig(getDataDirectory().resolve("config.json"));
         String problem = own.load();
         if (problem != null) getLogger().atWarning().log("[ModSettingsManager] %s", problem);
+        for (String w : own.warnings()) getLogger().atWarning().log("[ModSettingsManager] %s", w);
 
         HytalePlatform platform = new HytalePlatform(getLogger());
         controller = new SettingsController(platform, getDataDirectory(), SidecarParser.bundled(), Clock.systemUTC());
         controller.setAnnounce(own.announce());
-        TextCommands text = new TextCommands(controller, () -> controller.discover(own.hiddenPlugins()));
+        controller.setAccessRules(own.rules());
+        TextCommands text = new TextCommands(controller, this::reload, HytaleCommandLine.usage(), own);
 
         PermissionsModule.registerPermission(SettingsController.PERMISSION);
+        PermissionsModule.registerPermission(SettingsController.MODERATOR_PERMISSION);
         getCommandRegistry().registerCommand(new SettingsCommand(controller, text, getLogger()));
         getEventRegistry().register(BootEvent.class, e -> boot());
     }
@@ -60,6 +64,16 @@ public final class ModSettingsPlugin extends JavaPlugin {
         controller.discover(own.hiddenPlugins());
     }
 
+    /** {@code /modsettings reload}: MSM's own config again (Access, WindowFor), then every mod. */
+    private void reload() {
+        String problem = own.load();
+        if (problem != null) getLogger().atWarning().log("[ModSettingsManager] %s", problem);
+        for (String w : own.warnings()) getLogger().atWarning().log("[ModSettingsManager] %s", w);
+        controller.setAnnounce(own.announce());
+        controller.setAccessRules(own.rules());
+        controller.discover(own.hiddenPlugins());
+    }
+
     /** The live-apply hook from the sidecar contract, for Mod Settings Manager's own settings. */
     public boolean onSettingsChanged(Map<String, Object> changed) {
         String problem = own.load();
@@ -67,7 +81,9 @@ public final class ModSettingsPlugin extends JavaPlugin {
             getLogger().atWarning().log("[ModSettingsManager] %s", problem);
             return false;
         }
+        for (String w : own.warnings()) getLogger().atWarning().log("[ModSettingsManager] %s", w);
         controller.setAnnounce(own.announce());
+        controller.setAccessRules(own.rules());
         if (changed.keySet().stream().anyMatch(k -> k.startsWith(OwnConfig.HIDDEN_PLUGINS))) controller.discover(own.hiddenPlugins());
         return true;
     }

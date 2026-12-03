@@ -48,8 +48,9 @@ Server owners can also put a sidecar in your mod's data folder, as `mods/<Group>
 | `plugin` | yes | Your plugin as `Group:Name`. It must match the plugin the file was found for (case doesn't matter). |
 | `title` | no | The name people see, for example `"Calendar & Seasons"`, up to 60 characters. The window uses it in the mod list, the header and its status texts, and chat and console messages use it too; search matches it. The plugin id stays in the grey line under the header. Without it, the manifest `Name` is shown, with CamelCase split into words (`PlaytestNotes` becomes `Playtest Notes`; an all-capitals name is left as it is). **Mod Settings Manager 1.0.0 does not know this field: it rejects the whole sidecar as having an unknown field, and the mod's settings show with inferred controls.** Use it once 1.0.1 is the version your players have. |
 | `config` | no | The config file's path relative to your data folder, for example `"settings/server.json"`. Default `config.json`. It must stay inside the data folder and end in `.json`. |
-| `sections` | no | A list of `{ "id", "label", "description" }`, shown in this order. `id` is letters, digits, `_`, `.` and `-`. |
+| `sections` | no | A list of `{ "id", "label", "description" }`, shown in this order. `id` is letters, digits, `_`, `.` and `-`. A section may also have `access` and `edit`. |
 | `keys` | yes | One entry per key you want to describe (it may be empty: `{}`). |
+| `access`, `edit` | no | Who sees and who changes the mod's settings: see [Who sees and changes a setting](#who-sees-and-changes-a-setting-access-and-edit). **Needs Mod Settings Manager 1.1.0 or later.** |
 | `$schema` | no | Allowed, for editors. |
 
 ### Per key
@@ -61,13 +62,14 @@ Every field is optional.
 | `label` | Shown instead of the key name. Without it, the key is made readable: `DaySeconds` shows as "Day Seconds". |
 | `description` | Tooltip text. |
 | `section` | The `id` of one of your sections. Keys without a section, and keys the sidecar doesn't list, go under "Other". |
-| `type` | `bool`, `int`, `float`, `enum` or `string`. Without it, the type is inferred from the value in the file. |
+| `type` | `bool`, `int`, `float`, `enum`, `string` or `list` (a list of strings, see [Lists](#lists-of-strings-changed-by-command); 1.1.0 or later). Without it, the type is inferred from the value in the file. |
 | `min`, `max` | The allowed range for `int` and `float`. Shown next to the field; Apply refuses values outside it. |
 | `step` | How far the `-`/`+` buttons move an `int` or `float`. Without it: 1 for `int`, and one unit of the default's last decimal for `float` (`0.5` gives 0.1). Stepping from a `min` or `max` that isn't a multiple of the step goes to the nearest multiple of the step (`min` 0.001, `step` 1: `+` gives 1, not 1.001); after that, steps are plain. |
-| `options` | The allowed values, as strings. Shown as a dropdown. `options` alone implies `type: "enum"`. |
-| `default` | The value **Reset to default** fills in. It must fit `type`, `min`, `max` and `options`. |
+| `options` | The allowed values, shown as a dropdown. `options` alone implies `type: "enum"`. Each is a string, or (1.1.0 or later) `{ "value": "wall", "label": "Wall calendar" }`: the dropdown shows the label, and the file and your hook get the value. Strings and objects can be mixed. Values must be unique, and so must labels (ignoring case). |
+| `default` | The value **Reset to default** fills in. It must fit `type`, `min`, `max` and `options` (for an enum, it names a value, not a label). For a `list`, a list of strings. |
 | `restart` | `true`: the change takes effect only after a restart. `false`: your mod picks it up while running (by re-reading the file, or through the hook). Leave it out if unsure. |
-| `hidden` | `true`: never shown. Hiding an object key hides everything inside it. |
+| `hidden` | `true`: never shown, to anyone, operators included. Hiding an object key hides everything inside it. For internal keys such as a version number. |
+| `access`, `edit` | Who sees and who changes this key (and everything inside it, for an object key). **Needs Mod Settings Manager 1.1.0 or later.** |
 
 ### A value of the wrong type
 
@@ -75,7 +77,7 @@ If the file holds a value that doesn't match the sidecar's `type` (text where `t
 
 ### Keys you don't list
 
-They still show up, with a control inferred from their value: a checkbox for `true`/`false`, a number field for numbers, a text field for strings, and a read-only display for lists, objects and `null`. Use `"hidden": true` for anything players shouldn't touch.
+They still show up, with a control inferred from their value: a checkbox for `true`/`false`, a number field for numbers, a text field for strings, a list (changed by command) for a non-empty list of strings, and a read-only display for other lists, objects and `null`. Use `"hidden": true` for anything nobody should touch, and `access` for anything only some people should see.
 
 ### Nested values: dotted keys
 
@@ -89,7 +91,69 @@ Normally a nested object is one read-only row. Once the sidecar names any key in
 
 ### Keys that aren't in the file yet
 
-A key listed in the sidecar with a `default`, but missing from the file, is shown with its default and the note "not in the file yet". It's written to the file only if someone changes it. Keys without a default that are missing from the file are not shown.
+A key listed in the sidecar with a `default`, but missing from the file, is shown with its default and the note "not in the file yet". It's written to the file only if someone changes it. Keys without a default that are missing from the file are not shown, except a `"type": "list"` key, which counts as an empty list.
+
+## Who sees and changes a setting: access and edit
+
+**Mod Settings Manager 1.1.0 or later.** There are three tiers, in order: **everyone < moderator < operator.**
+
+- **Operator:** a server operator (operators hold every permission), a player with the `modsettings.edit` permission, the owner of a singleplayer world, and the server console.
+- **Moderator:** a player with the `modsettings.moderator` permission. Hytale has no built-in moderator rank: a server owner grants it to whichever group they use for moderators.
+- **Everyone:** anyone else.
+
+Two optional fields say who sees a setting and who changes it. Each takes `"everyone"`, `"moderator"` or `"operator"`:
+
+| Field | Means | Default |
+| --- | --- | --- |
+| `access` | Who can **see** it. Below this tier, the setting doesn't exist for that person. | `everyone` |
+| `edit` | Who can **change** it. | `operator`, as in 1.0 |
+
+- **`edit` is never below `access`:** nobody changes what they can't see. A sidecar that says otherwise is read with `edit` raised to `access`, and the server log gets a warning.
+- **Where they go:** the top level (the whole mod), a section, or a key. The nearest value given wins: the key's own, then that of an object key it's inside, then its section's, then the top level's. On an object key, they cover everything inside it.
+
+The common cases:
+
+| Kind of setting | `access` | `edit` |
+| --- | --- | --- |
+| Op Only: a server-wide policy players shouldn't see | `operator` | (`operator`) |
+| Mod Only: moderators see and change it | `moderator` | `moderator` |
+| Everyone sees it, moderators change it | (`everyone`) | `moderator` |
+| Everyone sees it, operators change it (the default) | | |
+
+```json
+"Holidays.Follow": {
+  "label": "Holidays follow",
+  "type": "enum",
+  "options": [ { "value": "game", "label": "Game calendar" }, { "value": "wall", "label": "Wall calendar" } ],
+  "default": "wall",
+  "access": "operator"
+}
+```
+
+A mod whose settings are nearly all policy turns it around: `"access": "operator"` at the top level, and `"access": "everyone"` on the few sections players should see.
+
+**What someone below a setting's `access` gets: nothing.** No row in the window; the search doesn't match its key, label or description; banners leave it out; `/modsettings list` and `show` leave it out; `set`, `add` and `remove` on it answer exactly as for a key that doesn't exist. A mod with no settings left for them isn't listed at all. There's no count and no "some settings are hidden" line. Someone who can see a setting but not change it sees its value read-only. Restricted rows carry a tag for those who can see them: "Operators only", "Moderators only" or "Moderators change this".
+
+**`hidden` is different, and stays:** `hidden: true` hides a key from everyone, operators included. It's also how "only my mod changes this" works: hide the key, and have your mod write it.
+
+**A rejected sidecar fails closed:** until it's fixed, the whole mod is operator-only, so a typo can't publish settings you meant to hide. Operators still see it, with inferred controls and the rejection message.
+
+**The server owner can raise these, never lower them,** with Mod Settings Manager's own `Access` setting (README, "Configuration").
+
+**Mod Settings Manager 1.0.x can't honour `access` or `edit`.** It rejects a sidecar with a field it doesn't know, and then shows every setting with inferred controls, to everyone. So **add these fields only together with a manifest dependency on `ModSettingsManager:ModSettingsManager` `>=1.1.0`.** The same goes for labelled options and `"type": "list"`.
+
+**Not for secrets.** On Hytale the server draws the window, so a hidden key is never sent to a player who can't see it. Still, a settings window is no place for passwords or tokens: keep those out of anything Mod Settings Manager shows.
+
+## Lists of strings, changed by command
+
+**Mod Settings Manager 1.1.0 or later.** A key whose value is a JSON list of strings, or one the sidecar types as `"type": "list"`, is a list setting: opt-in content ids, an ignore list, whole mod ids.
+
+- **The window** shows its items read-only, one per line, with the hint "Change with /modsettings add or remove."
+- **`/modsettings add <mod> <key> <item>`** appends the item ("Already in <key>." if it's there). **`/modsettings remove <mod> <key> <item>`** removes it ("Not in <key>." if it isn't). **`/modsettings show <mod> <key>`** prints the items, one per line.
+- **The item is the rest of the line,** as the game's command parser leaves it, so `:` and `/` need no quoting: `/modsettings add MyGroup:MyMod OptIn Hledjolf:CalendarSeasons/easter_kit`. Items are compared exactly, case included, and order is kept.
+- **Writing, logging and the hook** work as for any change: the whole list is written, `changes.log` ends the line with `did=added "<item>"` or `did=removed "<item>"`, and your hook gets the key with the new list.
+- **Who:** the key's `edit` tier, like any setting.
+- **Checking the items is your mod's job,** when it loads and in its hook: Mod Settings Manager doesn't know which ids exist. Read the list from your own config file at load, as you read anything else.
 
 ## Validation
 
@@ -101,9 +165,9 @@ Mod Settings Manager validates each sidecar at boot, against [`schema/settings-s
 [ModSettingsManager] Rejected sidecar mymod.jar!/Settings/Me_MyMod.settings.json for Me:MyMod: $.keys.Count.type: "integer" is not one of ["bool","int","float","enum","string"]. Its settings are shown with inferred controls instead.
 ```
 
-Your settings still show, as if there were no sidecar. Errors include: bad JSON, a missing required field, an unknown field (typos such as `lable` are caught), a wrong type, `plugin` not matching, `min` above `max`, an `enum` without `options`, a `default` that doesn't fit, a fractional `min`, `max` or `step` for an `int`, a `config` path outside the data folder, and a section id used twice.
+Your settings still show, as if there were no sidecar, but only to operators until the sidecar is fixed (see "access and edit"). Errors include: bad JSON, a missing required field, an unknown field (typos such as `lable` are caught), a wrong type, `plugin` not matching, `min` above `max`, an `enum` without `options`, a `default` that doesn't fit, a fractional `min`, `max` or `step` for an `int`, a `config` path outside the data folder, a section id used twice, an `access` or `edit` that isn't a tier, an option value or label used twice, and a list `default` on a key that isn't `type: "list"`.
 
-**Warnings are logged, and the sidecar is still used.** They cover a `section` that isn't in `sections`, `options` without type `enum`, and `min`, `max` or `step` on a non-number.
+**Warnings are logged, and the sidecar is still used.** They cover a `section` that isn't in `sections`, `options` without type `enum`, `min`, `max` or `step` on a non-number, and an `edit` below its `access` (read as `access`).
 
 After editing a sidecar in a data folder, run `/modsettings reload` instead of restarting.
 

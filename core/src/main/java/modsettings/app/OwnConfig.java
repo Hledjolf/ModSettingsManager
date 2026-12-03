@@ -19,10 +19,14 @@ import modsettings.model.ConfigFile;
 public final class OwnConfig {
     public static final String HIDDEN_PLUGINS = "HiddenPlugins";
     public static final String ANNOUNCE = "AnnounceChanges";
+    public static final String ACCESS = "Access";
+    public static final String WINDOW_FOR = "WindowFor";
 
     private final Path file;
     private volatile Set<String> hiddenPlugins = Set.of();
     private volatile boolean announce;
+    private volatile AccessRules rules = AccessRules.NONE;
+    private volatile List<String> warnings = List.of();
 
     public OwnConfig(Path file) {
         this.file = file;
@@ -32,6 +36,8 @@ public final class OwnConfig {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put(ANNOUNCE, Boolean.FALSE);
         d.put(HIDDEN_PLUGINS, new ArrayList<>());
+        d.put(WINDOW_FOR, "everyone");
+        d.put(ACCESS, new LinkedHashMap<>());
         return d;
     }
 
@@ -55,15 +61,48 @@ public final class OwnConfig {
         } catch (IOException | Json.ParseException e) {
             problem = file + " is unreadable (" + e.getMessage() + "); using defaults and leaving the file alone";
         }
-        apply(cfg);
+        List<String> problems = new ArrayList<>();
+        apply(cfg, problems);
+        warnings = List.copyOf(problems);
         return problem;
     }
 
-    private void apply(Map<String, Object> cfg) {
+    private void apply(Map<String, Object> cfg, List<String> problems) {
         Set<String> hidden = new LinkedHashSet<>();
         if (cfg.get(HIDDEN_PLUGINS) instanceof List<?> l) for (Object o : l) if (o instanceof String s) hidden.add(s);
         hiddenPlugins = Set.copyOf(hidden);
         announce = Boolean.TRUE.equals(cfg.get(ANNOUNCE));
+        rules = AccessRules.from(cfg.get(ACCESS), cfg.get(WINDOW_FOR), problems);
+    }
+
+    /**
+     * {@code /modsettings access <entry> moderator|operator|clear}: sets or removes one {@code Access} entry in the
+     * file as it is now, keeping everything else, then reloads. {@code tier} null clears it. Returns a problem, or null.
+     */
+    public synchronized String setAccess(String entry, modsettings.model.Tier tier) {
+        try {
+            ConfigFile.Read r = Files.exists(file) ? ConfigFile.read(file) : null;
+            Map<String, Object> cfg = new LinkedHashMap<>(r == null ? defaults() : r.config());
+            Map<String, Object> access = new LinkedHashMap<>();
+            if (cfg.get(ACCESS) instanceof Map<?, ?> m) for (var e : m.entrySet()) access.put(String.valueOf(e.getKey()), e.getValue());
+            if (tier == null) access.remove(entry);
+            else access.put(entry, tier.id);
+            cfg.put(ACCESS, access);
+            ConfigFile.write(file, cfg, r == null ? "  " : r.indent());
+        } catch (IOException | Json.ParseException e) {
+            return file + " could not be changed (" + e.getMessage() + ")";
+        }
+        return load();
+    }
+
+    /** Entries of {@code Access} or a {@code WindowFor} the last load ignored, to log; the rest still applies. */
+    public List<String> warnings() {
+        return warnings;
+    }
+
+    /** {@code Access} and {@code WindowFor}. */
+    public AccessRules rules() {
+        return rules;
     }
 
     /** Tell online editors in chat when someone changes a setting. */

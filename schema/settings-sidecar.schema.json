@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Mod Settings Manager sidecar, format 1",
-  "description": "Optional labels, sections, ranges and options for one plugin's config file. Ship it as Settings/<Group>_<Name>.settings.json in the plugin jar or next to the config file. Mod Settings Manager reads it; nothing else does, so it costs a mod no dependency. MIT licensed: any mod may ship a sidecar freely.",
+  "description": "Optional labels, sections, ranges and options for one mod's settings. Hytale: ship it as Settings/<Group>_<Name>.settings.json in the plugin jar or next to the config file. Necesse: ship it as Settings/<id>.settings.json in the mod jar. Mod Settings Manager reads it; nothing else does, so it costs a mod no dependency. MIT licensed: any mod may ship a sidecar freely.",
   "type": "object",
   "required": ["format", "plugin", "keys"],
   "additionalProperties": false,
@@ -16,8 +16,8 @@
     },
     "plugin": {
       "type": "string",
-      "pattern": "^[^:\\s]+:[^:\\s]+$",
-      "description": "The plugin this sidecar describes, as Group:Name from its manifest.json."
+      "pattern": "^[^\\s]+$",
+      "description": "The mod this sidecar describes, by the game's own id: Group:Name from manifest.json on Hytale, the id from mod.info on Necesse."
     },
     "title": {
       "type": "string",
@@ -29,7 +29,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$)).*\\.json$",
-      "description": "Path of the config file relative to the plugin's data folder. Defaults to config.json."
+      "description": "Hytale: path of the config file relative to the plugin's data folder; defaults to config.json. Necesse: leave it out to use the mod's own ModSettings, or give a JSON file's path relative to the game's cfg folder."
     },
     "sections": {
       "type": "array",
@@ -41,9 +41,20 @@
       "description": "Per-key settings. A key may be dotted (\"Seeder.CellSize\") to address a nested object. Keys of the config not listed here still show up, with a control inferred from their value.",
       "propertyNames": { "minLength": 1 },
       "additionalProperties": { "$ref": "#/$defs/key" }
+    },
+    "access": {
+      "$ref": "#/$defs/tier",
+      "description": "Who sees the mod's settings: everyone (the default), moderator or operator. Sections and keys may say otherwise; the nearest value wins. Below it, the settings don't exist for that person. Needs Mod Settings Manager 1.1.0 or later: 1.0.x rejects a sidecar that has it."
+    },
+    "edit": {
+      "$ref": "#/$defs/tier",
+      "description": "Who changes the mod's settings: everyone, moderator or operator (the default). Never below access: a lower value is read as access. Needs Mod Settings Manager 1.1.0 or later."
     }
   },
   "$defs": {
+    "tier": {
+      "enum": ["everyone", "moderator", "operator"]
+    },
     "section": {
       "type": "object",
       "required": ["id"],
@@ -51,7 +62,9 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" },
         "label": { "type": "string" },
-        "description": { "type": "string" }
+        "description": { "type": "string" },
+        "access": { "$ref": "#/$defs/tier", "description": "Who sees the section's keys. Needs Mod Settings Manager 1.1.0 or later." },
+        "edit": { "$ref": "#/$defs/tier", "description": "Who changes the section's keys. Needs Mod Settings Manager 1.1.0 or later." }
       }
     },
     "key": {
@@ -62,8 +75,8 @@
         "description": { "type": "string", "description": "Tooltip text." },
         "section": { "type": "string", "description": "The id of a section in sections." },
         "type": {
-          "enum": ["bool", "int", "float", "enum", "string"],
-          "description": "The control to show. Without it, the type is inferred from the value in the config."
+          "enum": ["bool", "int", "float", "enum", "string", "list"],
+          "description": "The control to show. Without it, the type is inferred from the value in the config. list (Mod Settings Manager 1.1.0 or later): a list of strings, shown read-only and changed with /modsettings add and remove."
         },
         "min": { "type": "number" },
         "max": { "type": "number" },
@@ -71,12 +84,24 @@
         "options": {
           "type": "array",
           "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string" },
-          "description": "The allowed values, shown as a dropdown. Implies type enum."
+          "items": {
+            "anyOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "required": ["value"],
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "string", "description": "What is stored in the file and what the hook receives." },
+                  "label": { "type": "string", "minLength": 1, "description": "What the dropdown shows." }
+                }
+              }
+            ]
+          },
+          "description": "The allowed values, shown as a dropdown. Implies type enum. Each is a string, or (Mod Settings Manager 1.1.0 or later) an object with the value and the label to show. Values and labels must each be unique."
         },
         "default": {
-          "type": ["boolean", "number", "string"],
+          "type": ["boolean", "number", "string", "array"],
           "description": "The value Reset to default restores."
         },
         "restart": {
@@ -85,7 +110,15 @@
         },
         "hidden": {
           "type": "boolean",
-          "description": "true: never shown in the window."
+          "description": "true: never shown in the window, to anyone, operators included. For internal keys."
+        },
+        "access": {
+          "$ref": "#/$defs/tier",
+          "description": "Who sees this key, and everything inside it when it's an object. Needs Mod Settings Manager 1.1.0 or later."
+        },
+        "edit": {
+          "$ref": "#/$defs/tier",
+          "description": "Who changes this key, and everything inside it when it's an object. Never below access. Needs Mod Settings Manager 1.1.0 or later."
         }
       }
     }

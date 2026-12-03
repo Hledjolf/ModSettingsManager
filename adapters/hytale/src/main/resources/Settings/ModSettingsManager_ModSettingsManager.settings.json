@@ -14,6 +14,19 @@
     "HiddenPlugins": {
       "label": "Hidden plugins",
       "description": "Plugin ids (Group:Name) to leave out of the window. Edit config.json to change this list, then run /modsettings reload."
+    },
+    "WindowFor": {
+      "label": "Window for",
+      "description": "Who may open the settings window and use /modsettings at all: everyone, moderators (the modsettings.moderator permission) and operators, or operators only. Below it, the window doesn't open and every subcommand answers that mod settings aren't available.",
+      "type": "enum",
+      "options": ["everyone", "moderator", "operator"],
+      "default": "everyone",
+      "restart": false
+    },
+    "Access": {
+      "label": "Access",
+      "description": "Raises who sees and changes a mod's settings, or one key's, above what its author set (it never lowers it). Each entry is a mod id or <mod id>/<key>, with moderator or operator. Change it with /modsettings access <entry> moderator|operator|clear, or edit config.json and run /modsettings reload.",
+      "access": "operator"
     }
   }
 }

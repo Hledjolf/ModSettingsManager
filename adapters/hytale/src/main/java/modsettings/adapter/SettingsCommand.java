@@ -17,8 +17,8 @@ import modsettings.app.TextCommands;
 import modsettings.ui.SettingsWindow;
 
 /**
- * {@code /modsettings} (alias {@code /msm}). Anyone may run it and look; changing a setting checks
- * operator status or {@code modsettings.edit} when it is applied. With no arguments (or a mod name) a
+ * {@code /modsettings} (alias {@code /msm}). Anyone at the server's {@code WindowFor} tier may run it and look at
+ * the settings their tier can see; changing one checks the setting's {@code edit} tier when it is applied. With no arguments (or a mod name) a
  * player gets the window; the subcommands print text and work from the console too.
  */
 public final class SettingsCommand extends AbstractAsyncCommand {
@@ -59,9 +59,14 @@ public final class SettingsCommand extends AbstractAsyncCommand {
     @Override
     protected CompletableFuture<Void> executeAsync(CommandContext context) {
         String raw = RAW_INPUT.get();
-        List<String> args = TextCommands.split(raw != null ? raw : context.getInputString(), List.of(NAME, ALIAS));
+        List<String> args = HytaleCommandLine.split(raw != null ? raw : context.getInputString(), List.of(NAME, ALIAS));
         boolean player = context.isPlayer();
         Actor actor = player ? new Actor(context.sender().getUuid(), context.sender().getUsername()) : Actor.CONSOLE;
+        // Below WindowFor, the window doesn't open and every subcommand says the same (OP-ONLY.md, section 3).
+        if (!controller.windowOpenTo(actor)) {
+            context.sendMessage(Message.raw(SettingsController.NOT_AVAILABLE));
+            return CompletableFuture.completedFuture(null);
+        }
         CompletableFuture<List<String>> out;
         try {
             out = text.run(actor, args);
@@ -73,11 +78,11 @@ public final class SettingsCommand extends AbstractAsyncCommand {
         if (out == null || args.isEmpty() && player) {
             // No subcommand: open the window (optionally on the named mod).
             if (!player) {
-                TextCommands.usage().forEach(l -> context.sendMessage(Message.raw(l)));
+                HytaleCommandLine.usage().forEach(l -> context.sendMessage(Message.raw(l)));
                 return CompletableFuture.completedFuture(null);
             }
             String mod = args.isEmpty() ? null : String.join(" ", args);
-            if (mod != null && controller.mod(mod).isEmpty()) {
+            if (mod != null && controller.mod(mod, actor).isEmpty()) {
                 context.sendMessage(Message.raw("No mod with settings matches \"" + mod + "\". Try /" + NAME + " list."));
                 return CompletableFuture.completedFuture(null);
             }
