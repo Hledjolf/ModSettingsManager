@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 (2026-12-12), Hytale 0.8.1
+
+- Changed: runs on Hytale 0.8.1 (Update 8). Mod Settings Manager 1.1.0 and earlier stop at startup on 0.8.1, and 1.1.1 doesn't load on 0.7.7.
+- Fixed: a window update that arrived late (after a search, or after a slow mod's settings hook) could go to another window the player had opened meanwhile, and the game then disconnected the player. Updates now go only to the settings window while it's still open.
+
 ## 1.1.0 (2026-12-03), Hytale 0.7.7
 
 - New: **who sees and changes settings.** Three tiers, everyone, moderator and operator, with a new permission `modsettings.moderator` for moderators. A sidecar may mark the whole mod, a section or a setting with `access` (who sees it) and `edit` (who changes it). A setting below someone's tier doesn't exist for them: no row, no search match, nothing in `list` or `show`. A setting they can see but not change is shown read-only, and restricted rows are tagged. The default is unchanged: everyone sees, operators change.

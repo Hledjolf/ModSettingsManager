@@ -5,7 +5,7 @@ plugins { base }
 
 // The dev build is <releaseVersion>+dev.<count>; `gradlew release` builds <releaseVersion> itself (see "release"
 // below). Scripts under tools/ read releaseVersion from this line.
-val releaseVersion = "1.1.0"
+val releaseVersion = "1.1.1"
 
 // ---- Dev build version (MOD-FOLDER-STANDARD.md, "Dev builds"), copied from CommandDeck's build.gradle.kts.
 // An unreleased build is <releaseVersion>+dev.<commit count>, worked out from git when the build runs; nothing is
@@ -298,6 +298,7 @@ val markReady = tasks.register("markReady") {
 }
 tasks.named("check") { finalizedBy(markReady) }
 // ---- end of the ready builds block
+
 gradle.projectsEvaluated {
     markReady.configure {
         mustRunAfter(allprojects.flatMap { it.tasks.withType<Test>().toList() })

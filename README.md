@@ -2,11 +2,13 @@
 
 An in-game settings window for Hytale servers. It shows every installed mod's `config.json` as checkboxes, number fields, text fields and dropdowns, and saves your changes safely. **It works with mods as they are**: a mod needs no code and no dependency to show up. Mods that want nicer labels, sections and ranges can ship a small optional sidecar file (see [docs/SIDECAR.md](docs/SIDECAR.md)).
 
-Hytale server 0.7.7. MIT licensed.
+Hytale server 0.8.1. MIT licensed.
+
+Download it from [CurseForge](https://www.curseforge.com/hytale/mods/mod-settings-manager), [GitHub](https://github.com/Hledjolf/ModSettingsManager/releases) or [Nexus Mods](https://www.nexusmods.com/hytale/mods/176).
 
 ## Install
 
-1. Put `ModSettingsManager-1.1.0.jar` in the server's `mods` folder. For singleplayer, use `%APPDATA%\Hytale\UserData\Mods\`.
+1. Put `ModSettingsManager-1.1.1.jar` in the server's `mods` folder. For singleplayer, use `%APPDATA%\Hytale\UserData\Mods\`.
 2. Start the server once, so each mod writes its `config.json`.
 
 Nothing else is needed. Mod Settings Manager finds every loaded plugin's config at boot.
@@ -174,7 +176,7 @@ What a game update could break. **Unstable** marks APIs the game doesn't offer a
 - Plugins and permissions: `PluginManager`, `PluginBase`/`JavaPlugin`, `PluginManifest`, `PermissionsModule`, `SingleplayerModule`.
 - Commands: `AbstractAsyncCommand`, `CommandContext`, `ParserContext.getRawInput()`.
 - The window: `InteractiveCustomUIPage`, `UICommandBuilder`, `UIEventBuilder`, the page manager.
-- Threads: `Universe`, `World.execute`, `HytaleServer.SCHEDULED_EXECUTOR`.
+- Threads: `Universe`, `World.execute`, `HytaleServer`'s task scheduler.
 - **Unstable:** a mod's `onSettingsChanged` hook, found and called by reflection.
 
 ## License

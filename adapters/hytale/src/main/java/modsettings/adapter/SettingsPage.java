@@ -4,9 +4,11 @@ import com.hypixel.hytale.codec.builder.BuilderCodec;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.logger.HytaleLogger;
+import com.hypixel.hytale.protocol.packets.interface_.CustomPage;
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage;
+import com.hypixel.hytale.server.core.entity.entities.player.pages.PageManager;
 import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder;
 import com.hypixel.hytale.server.core.ui.builder.UIEventBuilder;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
@@ -17,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.Map;
+import java.util.function.Supplier;
 import modsettings.json.Json;
 import modsettings.ui.SettingsWindow;
 import modsettings.ui.UiOps;
@@ -83,7 +86,7 @@ public final class SettingsPage extends InteractiveCustomUIPage<SettingsPage.NoE
             window.onEvent("search", data);
             ScheduledFuture<?> old = pendingSearch;
             if (old != null) old.cancel(false);
-            pendingSearch = HytaleServer.SCHEDULED_EXECUTOR.schedule(() -> send(window.modListOps()), SEARCH_DELAY_MS, TimeUnit.MILLISECONDS);
+            pendingSearch = HytaleServer.get().getTaskScheduler().schedule(() -> onWorld(window::modListOps), SEARCH_DELAY_MS, TimeUnit.MILLISECONDS);
             return;
         }
         window.onEvent(action == null ? null : action.toString(), data).whenComplete((ops, err) -> {
@@ -91,7 +94,7 @@ public final class SettingsPage extends InteractiveCustomUIPage<SettingsPage.NoE
                 logger.atSevere().withCause(err).log("[ModSettingsManager] settings window failed on %s", action);
                 return;
             }
-            send(ops);
+            onWorld(() -> ops);
         });
     }
 
@@ -103,12 +106,49 @@ public final class SettingsPage extends InteractiveCustomUIPage<SettingsPage.NoE
         super.onDismiss(ref, store);
     }
 
+    /**
+     * Builds an update and sends it on the player's world thread, where clicks are handled and pages are opened and
+     * closed, so nothing can come between the check that this page is still open and the send.
+     */
+    private void onWorld(Supplier<UiOps> update) {
+        Ref<EntityStore> ref = playerRef.getReference();
+        if (closed || ref == null || !ref.isValid()) return;
+        Runnable r = () -> {
+            try {
+                if (openPages() != null) send(update.get());
+            } catch (RuntimeException e) {
+                logger.atSevere().withCause(e).log("[ModSettingsManager] settings window update failed");
+            }
+        };
+        try {
+            World world = ref.getStore().getExternalData().getWorld();
+            if (world.isInThread()) r.run();
+            else world.execute(r);
+        } catch (RuntimeException e) {
+            logger.atFine().withCause(e).log("[ModSettingsManager] no window update: the player's world takes no more tasks");
+        }
+    }
+
+    /** The player's page manager while this is the page they have open, else null. On the world thread. */
+    private PageManager openPages() {
+        Ref<EntityStore> ref = playerRef.getReference();
+        if (closed || ref == null || !ref.isValid()) return null;
+        Player p = ref.getStore().getComponent(ref, Player.getComponentType());
+        return p != null && p.getPageManager().getCustomPage() == this ? p.getPageManager() : null;
+    }
+
+    /**
+     * Sends an update, on the world thread, while this page is open. The client gives an update to whatever page it has
+     * open, and disconnects on an element that page doesn't have. Not through {@code sendUpdate}: an interactive page's
+     * only queues it on the world, and a page opened in between gets it (scenario {@code window-other-page}).
+     */
     private void send(UiOps ops) {
-        // A late update (a search redraw, a slow hook) must never land on another page the player opened since.
-        if (closed || ops == null || ops.isEmpty()) return;
+        if (ops == null || ops.isEmpty()) return;
+        PageManager pages = openPages();
+        if (pages == null) return;
         UICommandBuilder cmd = new UICommandBuilder();
         UIEventBuilder ev = new UIEventBuilder();
         UiTranslate.into(ops, cmd, ev);
-        sendUpdate(cmd, ev, false);
+        pages.updateLegacyCustomPage(new CustomPage(getClass().getName(), false, false, getLifetime(), cmd.getCommands(), ev.getEvents()));
     }
 }
